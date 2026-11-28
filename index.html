@@ -1346,6 +1346,7 @@ window.__earlyDivisiOverrideFetch = fetch(API_URL + '?action=divisiOverrideList'
   }
   .pic-summary-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:5px;}
   .pic-summary-name{font-weight:700;color:var(--text);font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+  .pic-summary-sub{font-size:10.5px;color:var(--text-dim);font-weight:600;}
   .pic-summary-bar-wrap{height:5px;background:var(--border);border-radius:999px;overflow:hidden;}
   .pic-summary-bar{display:block;height:100%;background:linear-gradient(90deg,var(--accent-2),var(--blue));border-radius:999px;transition:width .4s ease;}
   .pic-summary-count-badge{
@@ -1438,7 +1439,7 @@ window.__earlyDivisiOverrideFetch = fetch(API_URL + '?action=divisiOverrideList'
   .table-scroll{
     overflow-x:auto;
     overflow-y:auto;
-    max-height:440px;
+    height:520px; /* tinggi tetap (muat ±10 baris + header), biar tabel gak memendek pas hasil filter/pencarian cuma sedikit baris */
     border:1px solid var(--border);
     border-radius:12px;
   }
@@ -1567,6 +1568,10 @@ window.__earlyDivisiOverrideFetch = fetch(API_URL + '?action=divisiOverrideList'
   }
   .cand-table tbody tr:last-child td{border-bottom:none;}
   .cand-table tbody tr:hover{background:var(--panel-2);}
+  /* Warna teks baris = warna status di chart "Status Induction per Divisi per Sesi"
+     (dihitung dari INDSTAT_STATUSES lewat indStatRowColor). Badge/tombol/dropdown tetap pakai warna sendiri. */
+  .cand-table tbody tr.row-st td{color:var(--row-st);}
+  html[data-theme="dark"] .cand-table tbody tr.row-st td{color:color-mix(in srgb,var(--row-st) 70%,#fff);}
   .cand-table td.wrap{white-space:normal;}
   /* Nama sekarang kolom ke-2 (kolom ke-1 udah dipakai "No") -> min-width dipindah ke sini */
   .cand-table th:nth-child(2), .cand-table td:nth-child(2){min-width:170px;}
@@ -3466,6 +3471,8 @@ function renderStats(){
   const tidakList = candidatesThisMonth.filter(c => c.kehadiran === 'Tidak Hadir');
   const belumList = candidatesThisMonth.filter(c => !c.kehadiran);
   const totalCandidateCount = candidatesThisMonth.length;
+  // Jumlah kandidat bulan ini yang batal join (status karyawan 'Tidak Jadi Join') -> ditampilkan di card Jadi Induction.
+  const batalJoinCount = candidatesThisMonth.filter(c => getStatusKaryawan(c) === 'Tidak Jadi Join').length;
   const pctOnboarding = totalCandidateCount ? Math.round((hadirList.length / totalCandidateCount) * 100) : 0;
 
   // % Aktivasi SEBELUM Onboarding — cuma dihitung kandidat yang statusnya "Sudah"
@@ -3503,7 +3510,7 @@ function renderStats(){
       variant: 'ring',
       pct: pctOnboarding, badgeBg: 'var(--navy)', ringColor: 'var(--accent-2)',
       icon: '🎯', iconBg: 'rgba(23,185,120,0.12)', iconColor: 'var(--accent)',
-      title: 'Jadi Induction', sub: `${hadirList.length} dari ${totalCandidateCount} kandidat ${currentMonthLabel()}`
+      title: 'Jadi Induction', sub: `${hadirList.length} dari ${totalCandidateCount} kandidat ${currentMonthLabel()} · ${batalJoinCount} batal join`
     },
     {
       type: 'aktivasi',
@@ -4438,21 +4445,26 @@ function renderPicWeeklyDetailHtml(list, context){
 
 function renderTotalPicSummaryHtml(picList){
   if(!picList || picList.length === 0) return '';
-  const sorted = [...picList].sort((a,b) => b.list.length - a.list.length);
-  const totalCount = picList.reduce((sum, p) => sum + p.list.length, 0);
-  const maxCount = sorted.length ? sorted[0].list.length : 0;
+  // "Jadi join" = kandidat yang gak berstatus Tidak Jadi Join (batal gabung). Urutan PIC
+  // berdasarkan jumlah jadi join (terbanyak dulu), kalau sama baru lihat jumlah kandidat.
+  const jadiJoinOf = list => list.filter(c => getStatusKaryawan(c) !== 'Tidak Jadi Join').length;
+  const rows = picList.map(p => ({ pic: p.pic, list: p.list, jadiJoin: jadiJoinOf(p.list) }));
+  const sorted = rows.sort((a,b) => (b.jadiJoin - a.jadiJoin) || (b.list.length - a.list.length));
+  const totalCount = rows.reduce((sum, p) => sum + p.list.length, 0);
+  const totalJadiJoin = rows.reduce((sum, p) => sum + p.jadiJoin, 0);
+  const maxCount = sorted.length ? sorted[0].jadiJoin : 0;
   return `
     <div class="pic-summary-section">
       <div class="pic-summary-total-row">
         <span class="pic-summary-total-icon">📊</span>
         <div class="pic-summary-total-text">
           <span class="pic-summary-total-label">Total Kandidat Bulan Ini</span>
-          <span class="pic-summary-total-count">${totalCount} kandidat</span>
+          <span class="pic-summary-total-count">${totalCount} kandidat · ${totalJadiJoin} jadi join</span>
         </div>
       </div>
-      <div class="pic-summary-heading">Summary per PIC (Bulan Ini)</div>
-      ${sorted.map(({pic, list}, idx) => {
-        const barPct = maxCount ? Math.round((list.length / maxCount) * 100) : 0;
+      <div class="pic-summary-heading">Summary per PIC (Bulan Ini) · diurutkan dari jumlah jadi join</div>
+      ${sorted.map(({pic, list, jadiJoin}, idx) => {
+        const barPct = maxCount ? Math.round((jadiJoin / maxCount) * 100) : 0;
         const rank = idx + 1;
         const medal = rank === 1 ? '🥇' : rank === 2 ? '🥈' : rank === 3 ? '🥉' : `#${rank}`;
         return `
@@ -4462,9 +4474,10 @@ function renderTotalPicSummaryHtml(picList){
             <span class="pic-summary-avatar">${escapeHtml(getInitials(pic))}</span>
             <span class="pic-summary-main">
               <span class="pic-summary-name">${escapeHtml(pic)}</span>
+              <span class="pic-summary-sub">${list.length} kandidat · ${jadiJoin} jadi join</span>
               <span class="pic-summary-bar-wrap"><span class="pic-summary-bar" style="width:${barPct}%"></span></span>
             </span>
-            <span class="pic-summary-count-badge">${list.length}<span class="toggle-arrow">▾</span></span>
+            <span class="pic-summary-count-badge" title="Jadi join">${jadiJoin}<span class="toggle-arrow">▾</span></span>
           </button>
           <div class="pic-summary-detail" id="picDetail-${idx}" style="display:none;">
             ${renderPicWeeklyDetailHtml(list)}
@@ -5771,14 +5784,25 @@ async function handleSaveKehadiranClick(){
   }
 }
 
+// Warna status induction kandidat = warna segmen chart "Status Induction per Divisi per Sesi".
+// Pakai INDSTAT_STATUSES yang sama persis (Completed, Completed nilai <80, In Progress, Not Started,
+// Terjadwal, Resign saat/setelah induction, Tidak Jadi Join) biar tabel & chart selalu sinkron.
+function indStatRowColor(c){
+  try{
+    const st = INDSTAT_STATUSES.find(x => x.match(c));
+    return st ? st.color : '';
+  }catch(e){ return ''; }
+}
+
 function renderCandRow(c, rowNumber){
   const kehadiran = effectiveKehadiran(c);
   const isDirty = pendingKehadiran[c._id] !== undefined;
   const onbStatus = dummyOnboardingStatus(c);
   const failTip = failedPostTestTooltip(c);
   const failAttr = failTip ? ` title="${escapeAttr(failTip)}"` : '';
+  const rowColor = indStatRowColor(c);
   return `
-    <tr>
+    <tr${rowColor ? ` class="row-st" style="--row-st:${rowColor}"` : ''}>
       <td class="row-number">${rowNumber}</td>
       <td class="wrap">${escapeHtml(c.nama||'(nama belum diisi)')}</td>
       <td class="wrap" title="Username otomatis dari upload data e-training, gak bisa diisi manual">${escapeHtml(c.username||'-')}</td>
